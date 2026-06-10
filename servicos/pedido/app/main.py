@@ -1,11 +1,130 @@
 from fastapi import FastAPI
+from database import criar_tabelas
+import sqlite3
+import uuid
+from datetime import datetime
 
 app = FastAPI()
+
+@app.on_event("startup")
+def startup():
+    criar_tabelas()
 
 @app.get("/health")
 def health():
     return {
         "status": "ok",
         "servico": "pedido"
+    }
+
+@app.post("/pedidos")
+def criar_pedido(payload: dict):
+
+    pedido_id = str(uuid.uuid4())
+    correlation_id = str(uuid.uuid4())
+
+    conn = sqlite3.connect("pedido.db")
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO pedidos (
+            pedido_id,
+            correlation_id,
+            status,
+            pagamento_ok,
+            fraude_ok,
+            criado_em
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (
+        pedido_id,
+        correlation_id,
+        "criado",
+        None,
+        None,
+        datetime.now().isoformat()
+    ))
+
+    conn.commit()
+    conn.close()
+
+    return {
+        "pedido_id": pedido_id,
+        "correlation_id": correlation_id,
+        "status": "criado"
+    }
+
+@app.get("/pedidos/{pedido_id}")
+def consultar_pedido(pedido_id: str):
+
+    conn = sqlite3.connect("pedido.db")
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT
+            pedido_id,
+            correlation_id,
+            status,
+            pagamento_ok,
+            fraude_ok,
+            criado_em
+        FROM pedidos
+        WHERE pedido_id = ?
+    """, (pedido_id,))
+
+    pedido = cursor.fetchone()
+
+    conn.close()
+
+    if not pedido:
+        return {"erro": "Pedido não encontrado"}
+
+    return {
+        "pedido_id": pedido[0],
+        "correlation_id": pedido[1],
+        "status": pedido[2],
+        "pagamento_ok": pedido[3],
+        "fraude_ok": pedido[4],
+        "criado_em": pedido[5]
+    }
+@app.get("/metrics")
+def metrics():
+
+    conn = sqlite3.connect("pedido.db")
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT COUNT(*) FROM pedidos")
+    total_criados = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM pedidos WHERE status='confirmado'")
+    total_confirmados = cursor.fetchone()[0]
+
+    cursor.execute("SELECT COUNT(*) FROM pedidos WHERE status='cancelado'")
+    total_cancelados = cursor.fetchone()[0]
+
+    cursor.execute("""
+        SELECT pedido_id, status, criado_em
+        FROM pedidos
+        ORDER BY criado_em DESC
+        LIMIT 50
+    """)
+
+    pedidos_recentes = []
+
+    for row in cursor.fetchall():
+        pedidos_recentes.append({
+            "pedido_id": row[0],
+            "status": row[1],
+            "criado_em": row[2]
+        })
+
+    conn.close()
+
+    return {
+        "total_criados": total_criados,
+        "total_confirmados": total_confirmados,
+        "total_cancelados": total_cancelados,
+        "total_entregues": 0,
+        "pedidos_recentes": pedidos_recentes
     }
     
