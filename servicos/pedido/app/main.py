@@ -2,7 +2,13 @@ from fastapi import FastAPI
 from database import criar_tabelas
 import sqlite3
 import uuid
+pedido = {
+    "pedido_id": pedido_id,
+    "correlation_id": correlation_id,
+    "status": "CRIADO"
+    
 from datetime import datetime
+import requests
 
 app = FastAPI()
 
@@ -46,12 +52,57 @@ def criar_pedido(payload: dict):
     ))
 
     conn.commit()
+
+    resposta = requests.post(
+        "http://127.0.0.1:8002/processar",
+        json={
+            "valor_total": payload.get("valor_total", 100)
+        }
+    )
+
+    resultado = resposta.json()
+
+    if resultado["status"] == "aprovado":
+        requests.post(
+    "http://127.0.0.1:8003/despachar",
+    json={
+        "pedido_id": pedido_id
+    }
+)
+
+        cursor.execute("""
+            UPDATE pedidos
+            SET status = ?, pagamento_ok = ?
+            WHERE pedido_id = ?
+        """, (
+            "confirmado",
+            True,
+            pedido_id
+        ))
+
+        status_final = "confirmado"
+
+    else:
+
+        cursor.execute("""
+            UPDATE pedidos
+            SET status = ?, pagamento_ok = ?
+            WHERE pedido_id = ?
+        """, (
+            "cancelado",
+            False,
+            pedido_id
+        ))
+
+        status_final = "cancelado"
+
+    conn.commit()
     conn.close()
 
     return {
         "pedido_id": pedido_id,
         "correlation_id": correlation_id,
-        "status": "criado"
+        "status": status_final
     }
 
 @app.get("/pedidos/{pedido_id}")
@@ -87,6 +138,7 @@ def consultar_pedido(pedido_id: str):
         "fraude_ok": pedido[4],
         "criado_em": pedido[5]
     }
+
 @app.get("/metrics")
 def metrics():
 
