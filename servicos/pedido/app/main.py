@@ -2,19 +2,16 @@ from fastapi import FastAPI
 from database import criar_tabelas
 import sqlite3
 import uuid
-pedido = {
-    "pedido_id": pedido_id,
-    "correlation_id": correlation_id,
-    "status": "CRIADO"
-    
 from datetime import datetime
 import requests
 
 app = FastAPI()
 
+
 @app.on_event("startup")
 def startup():
     criar_tabelas()
+
 
 @app.get("/health")
 def health():
@@ -23,11 +20,13 @@ def health():
         "servico": "pedido"
     }
 
+
 @app.post("/pedidos")
 def criar_pedido(payload: dict):
 
     pedido_id = str(uuid.uuid4())
     correlation_id = str(uuid.uuid4())
+    valor_total = payload.get("valor_total", 100)
 
     conn = sqlite3.connect("pedido.db")
     cursor = conn.cursor()
@@ -53,22 +52,34 @@ def criar_pedido(payload: dict):
 
     conn.commit()
 
-    resposta = requests.post(
-        "http://127.0.0.1:8002/processar",
-        json={
-            "valor_total": payload.get("valor_total", 100)
-        }
-    )
+    try:
+        resposta = requests.post(
+            "http://127.0.0.1:8002/processar",
+            json={
+                "valor_total": valor_total
+            },
+            timeout=5
+        )
 
-    resultado = resposta.json()
+        resultado = resposta.json()
+
+    except Exception:
+        resultado = {
+            "status": "recusado"
+        }
 
     if resultado["status"] == "aprovado":
-        requests.post(
-    "http://127.0.0.1:8003/despachar",
-    json={
-        "pedido_id": pedido_id
-    }
-)
+
+        try:
+            requests.post(
+                "http://127.0.0.1:8003/despachar",
+                json={
+                    "pedido_id": pedido_id
+                },
+                timeout=10
+            )
+        except Exception:
+            pass
 
         cursor.execute("""
             UPDATE pedidos
@@ -105,6 +116,7 @@ def criar_pedido(payload: dict):
         "status": status_final
     }
 
+
 @app.get("/pedidos/{pedido_id}")
 def consultar_pedido(pedido_id: str):
 
@@ -128,7 +140,9 @@ def consultar_pedido(pedido_id: str):
     conn.close()
 
     if not pedido:
-        return {"erro": "Pedido não encontrado"}
+        return {
+            "erro": "Pedido nao encontrado"
+        }
 
     return {
         "pedido_id": pedido[0],
@@ -138,6 +152,7 @@ def consultar_pedido(pedido_id: str):
         "fraude_ok": pedido[4],
         "criado_em": pedido[5]
     }
+
 
 @app.get("/metrics")
 def metrics():
